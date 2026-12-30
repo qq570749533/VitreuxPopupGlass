@@ -111,12 +111,25 @@ static id HolderIvar(id holder, const char *name) {
 
 #pragma mark - 几何定位
 
-// 主弹窗大卡（真机 370×483）。
+static UIStackView *FindStackView(UIView *card);
+
+// 主弹窗大卡（真机 5 按钮 370×483）。按钮可增减，卡高随行数变化：
+// 少一个按钮约矮 70pt（≈413），旧的 430 下限会认不出卡片、整卡无玻璃。
+// 故高度放宽到覆盖 1~6 个按钮，并要求卡内确有动作行 StackView 防误认其它容器。
 static BOOL IsCardGeometry(UIView *v) {
     if (!IsPlainContainer(v)) return NO;
     @try {
         CGFloat w = v.bounds.size.width, h = v.bounds.size.height;
-        return w >= 340.0f && w <= 400.0f && h >= 430.0f && h <= 520.0f;
+        if (!(w >= 340.0f && w <= 400.0f && h >= 240.0f && h <= 620.0f)) return NO;
+        UIStackView *sv = FindStackView(v);
+        if (!sv) return NO;
+        for (UIView *row in sv.subviews) {
+            if (!row || row.hidden) continue;
+            CGRect b = row.bounds;
+            if (b.size.height >= 34.0f && b.size.height <= 60.0f &&
+                b.size.width >= w * 0.6f) return YES;
+        }
+        return NO;
     } @catch (id e) { return NO; }
 }
 

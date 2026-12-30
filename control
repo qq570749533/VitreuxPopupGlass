@@ -1,6 +1,6 @@
 Package: com.sini.vitpopupglass
 Name: 电源弹窗液态玻璃
-Version: 0.0.21
+Version: 0.0.22
 Architecture: iphoneos-arm64e
 Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 15.0)
 Maintainer: 一个人的冬季
