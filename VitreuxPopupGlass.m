@@ -42,6 +42,7 @@ static BOOL SafeIsKind(UIView *v, Class c) {
 
 static BOOL IsPlainContainer(UIView *v) {
     if (!v) return NO;
+    if ([v class] == [UIView class]) return YES; // 纯容器快路，免 5 次 isKindOfClass
     if (SafeIsKind(v, [UIVisualEffectView class])) return NO;
     if (SafeIsKind(v, [UIStackView class])) return NO;
     if (SafeIsKind(v, [UIControl class])) return NO;
@@ -53,9 +54,12 @@ static BOOL IsPlainContainer(UIView *v) {
 static BOOL IsPopupRoot(UIViewController *rvc) {
     if (!rvc) return NO;
     @try {
+        static Class rootCls = Nil; // 缓存类指针比对，免每次 NSStringFromClass 分配；未加载时下次重试
+        if (!rootCls) rootCls = NSClassFromString(@"CSQuickWindowRootVC");
+        if (!rootCls) return NO;
         Class c = [rvc class];
         while (c) {
-            if ([NSStringFromClass(c) isEqualToString:@"CSQuickWindowRootVC"]) return YES;
+            if (c == rootCls) return YES;
             c = class_getSuperclass(c);
         }
     } @catch (id e) {}
@@ -64,7 +68,6 @@ static BOOL IsPopupRoot(UIViewController *rvc) {
 
 static NSArray<UIWindow *> *AllWindows(void) {
     NSMutableArray *a = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
     @try {
         UIApplication *app = [UIApplication sharedApplication];
         for (id scene in app.connectedScenes) {
@@ -80,10 +83,9 @@ static NSArray<UIWindow *> *AllWindows(void) {
             for (id w in priv) { if (w) [a addObject:w]; }
         }
     } @catch (id e) {}
-    NSMutableArray *out = [NSMutableArray array];
-    for (id w in a) {
-        NSValue *k = [NSValue valueWithPointer:(__bridge const void *)w];
-        if (![seen containsObject:k]) { [seen addObject:k]; [out addObject:w]; }
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:a.count];
+    for (id w in a) { // 窗口数个位数，线性去重免 NSValue/NSSet 分配
+        if (![out containsObject:w]) [out addObject:w];
     }
     return out;
 }
@@ -91,7 +93,8 @@ static NSArray<UIWindow *> *AllWindows(void) {
 // 本体单例包装对象：CSQuickWindow.sharedWindow（类方法）。不遍历视图树。
 static id QuickHolder(void) {
     @try {
-        Class cw = NSClassFromString(@"CSQuickWindow");
+        static Class cw = Nil; // 每 0.8 秒兜底扫描都走这里，缓存类查找结果
+        if (!cw) cw = NSClassFromString(@"CSQuickWindow");
         if (!cw) return nil;
         if ([cw respondsToSelector:@selector(sharedWindow)])
             return [cw performSelector:@selector(sharedWindow)];
@@ -102,9 +105,15 @@ static id QuickHolder(void) {
 static id HolderIvar(id holder, const char *name) {
     @try {
         if (!holder) return nil;
-        Ivar iv = class_getInstanceVariable([holder class], name);
-        if (!iv) return nil;
-        return object_getIvar(holder, iv);
+        static Class cachedCls = Nil; // 单调用点固定 ivar，缓存查找结果
+        static Ivar cachedIv = NULL;
+        Class cls = [holder class];
+        if (cls != cachedCls) {
+            cachedIv = class_getInstanceVariable(cls, name);
+            cachedCls = cls;
+        }
+        if (!cachedIv) return nil;
+        return object_getIvar(holder, cachedIv);
     } @catch (id e) {}
     return nil;
 }
@@ -160,7 +169,9 @@ static UIView *FindCard(UIView *v, int depth) {
 @implementation LGPopupGlassView
 
 + (Class)layerClass {
-    return NSClassFromString(@"CABackdropLayer") ?: [CALayer class];
+    static Class backdropCls = Nil;
+    if (!backdropCls) backdropCls = NSClassFromString(@"CABackdropLayer") ?: [CALayer class];
+    return backdropCls;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -190,7 +201,8 @@ static UIView *FindCard(UIView *v, int depth) {
 
 - (void)attachGaussian {
     @try {
-        Class filterCls = NSClassFromString(@"CAFilter");
+        static Class filterCls = Nil;
+        if (!filterCls) filterCls = NSClassFromString(@"CAFilter");
         if (!filterCls) return;
         id blur = nil;
         if ([filterCls respondsToSelector:@selector(filterWithType:)])
@@ -237,14 +249,18 @@ static UIView *FindCard(UIView *v, int depth) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     @try {
+        CGRect b = self.bounds;
+        CGFloat radius = self.layer.cornerRadius;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        for (CALayer *g in @[_specular, _specularBoost]) g.frame = self.bounds;
-        for (CALayer *m in @[_specularMask, _boostMask]) {
-            m.frame = self.bounds;
-            m.cornerRadius = self.layer.cornerRadius;
-            m.borderWidth = kBorderWidth;
-        }
+        _specular.frame = b; // 直接赋值，免每次布局建两个数组
+        _specularBoost.frame = b;
+        _specularMask.frame = b;
+        _specularMask.cornerRadius = radius;
+        _specularMask.borderWidth = kBorderWidth;
+        _boostMask.frame = b;
+        _boostMask.cornerRadius = radius;
+        _boostMask.borderWidth = kBorderWidth;
         [CATransaction commit];
     } @catch (id e) {}
 }
@@ -268,7 +284,7 @@ static BOOL IsLiveView(UIView *v) {
 static BOOL HasGlassLayer(UIView *v) {
     @try {
         for (UIView *s in v.subviews) {
-            if ([s isKindOfClass:[LGPopupGlassView class]]) return YES;
+            if ([s class] == [LGPopupGlassView class]) return YES;
         }
     } @catch (id e) {}
     return NO;
@@ -286,7 +302,9 @@ static BOOL AttachGlassTo(UIView *target, CGFloat radius) {
         UIView *tint = [[UIView alloc] initWithFrame:target.bounds];
         tint.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                                 UIViewAutoresizingFlexibleHeight;
-        tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:kTintAlpha];
+        static UIColor *tintColor = nil;
+        if (!tintColor) tintColor = [[UIColor colorWithWhite:1.0 alpha:kTintAlpha] retain];
+        tint.backgroundColor = tintColor;
         tint.layer.cornerRadius = radius;
         tint.clipsToBounds = YES;
 
@@ -321,10 +339,15 @@ static void AttachCapsule(UIView *row, CGFloat insetX, CGFloat insetY,
         UIView *cap = [[UIView alloc] initWithFrame:cf];
         cap.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                                UIViewAutoresizingFlexibleHeight;
-        cap.backgroundColor = [UIColor colorWithWhite:1.0 alpha:kRowTintAlpha];
+        static UIColor *rowColor = nil, *rowBorderColor = nil;
+        if (!rowColor) {
+            rowColor = [[UIColor colorWithWhite:1.0 alpha:kRowTintAlpha] retain];
+            rowBorderColor = [[UIColor colorWithWhite:1.0 alpha:kRowBorderAlpha] retain];
+        }
+        cap.backgroundColor = rowColor;
         cap.layer.cornerRadius = radius;
         cap.layer.borderWidth = kBorderWidth;
-        cap.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:kRowBorderAlpha].CGColor;
+        cap.layer.borderColor = rowBorderColor.CGColor;
         cap.clipsToBounds = YES;
         cap.userInteractionEnabled = NO;
 
@@ -424,12 +447,29 @@ static BOOL AttachPopupInWindow(UIWindow *w) {
 }
 
 static BOOL g_scanning = NO;
+static BOOL g_scanQueued = NO;
+static BOOL g_rescanQueued = NO;
 static void ScanPopups(void);
+
+// 合并排队中的扫描：任意窗口挂载都触发时只排一次，执行时看到的是最新层级。
+static void QueueScan(void) {
+    if (g_scanQueued) return;
+    g_scanQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        g_scanQueued = NO;
+        ScanPopups();
+    });
+}
 
 // 命中候选后，等进场动画定型再补扫一次，覆盖 bounds 渐变未稳的首帧。
 static void ScheduleRescan(void) {
+    if (g_rescanQueued) return;
+    g_rescanQueued = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kRescanDelay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ ScanPopups(); });
+                   dispatch_get_main_queue(), ^{
+                       g_rescanQueued = NO;
+                       ScanPopups();
+                   });
 }
 
 static void ScanPopups(void) {
@@ -451,7 +491,7 @@ static void ScanPopups(void) {
 static IMP origDidMoveToWindow = NULL;
 static void hookDidMoveToWindow(id self, SEL _cmd) {
     if (origDidMoveToWindow) ((void (*)(id, SEL))origDidMoveToWindow)(self, _cmd);
-    dispatch_async(dispatch_get_main_queue(), ^{ ScanPopups(); });
+    QueueScan();
 }
 
 static NSTimer *g_fallback = nil;
