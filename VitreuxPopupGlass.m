@@ -30,7 +30,6 @@ static const CGFloat kRowBorderAlpha  = 0.16f;
 static const NSTimeInterval kRescanDelay    = 0.35; // 进场动画定型后一次性补扫（秒）
 static const NSTimeInterval kFallbackPeriod = 0.8;   // 兜底扫描周期（秒）
 
-static const char kGlassTagKey;
 static const char kCapsuleTagKey;
 
 #pragma mark - 安全小工具
@@ -296,9 +295,6 @@ static BOOL AttachGlassTo(UIView *target, CGFloat radius) {
         if (HasGlassLayer(target)) return NO;
         if (!IsLiveView(target)) return NO;
 
-        objc_setAssociatedObject(target, &kGlassTagKey,
-                                 (__bridge id)kCFBooleanTrue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
         UIView *tint = [[UIView alloc] initWithFrame:target.bounds];
         tint.autoresizingMask = UIViewAutoresizingFlexibleWidth |
                                 UIViewAutoresizingFlexibleHeight;
@@ -330,9 +326,6 @@ static void AttachCapsule(UIView *row, CGFloat insetX, CGFloat insetY,
         CGRect b = row.bounds;
         if (b.size.width < minW || b.size.height < minH) return;
 
-        objc_setAssociatedObject(row, &kCapsuleTagKey,
-                                 (__bridge id)kCFBooleanTrue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
         CGRect cf = CGRectMake(insetX, insetY,
                                b.size.width - 2.0f * insetX,
                                b.size.height - 2.0f * insetY);
@@ -353,6 +346,9 @@ static void AttachCapsule(UIView *row, CGFloat insetX, CGFloat insetY,
 
         [row insertSubview:cap atIndex:0];
         [cap release];
+        // 附着成功后再置标记：中途异常不挡下次自愈重挂
+        objc_setAssociatedObject(row, &kCapsuleTagKey,
+                                 (__bridge id)kCFBooleanTrue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } @catch (id e) {}
 }
 
