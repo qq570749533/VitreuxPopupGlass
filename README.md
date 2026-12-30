@@ -1,4 +1,16 @@
-# 电源弹窗液态玻璃 / VitreuxPopupGlass
+# 电源弹窗液态玻璃
+
+电源弹窗液态玻璃：电源主弹窗/确认框液态玻璃 + 动作行按钮胶囊，thin arm64e
+
+## 基本信息
+
+- 包名：`com.sini.vitpopupglass`
+- 当前版本：`0.0.25`
+- 架构：`iphoneos-arm64e`
+- 依赖：`mobilesubstrate (>= 0.9.5000), firmware (>= 15.0)`
+- 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
+
+## 详细说明
 
 电源主弹窗 / 确认框的液态玻璃背景（仿 iOS 26 Liquid Glass），并为动作行、按钮附胶囊玻璃；只作用于电源弹窗，不碰手电/相机/电池条。
 
