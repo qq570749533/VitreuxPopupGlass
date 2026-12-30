@@ -114,13 +114,15 @@ static id HolderIvar(id holder, const char *name) {
 static UIStackView *FindStackView(UIView *card);
 
 // 主弹窗大卡（真机 5 按钮 370×483）。按钮可增减，卡高随行数变化：
-// 少一个按钮约矮 70pt（≈413），旧的 430 下限会认不出卡片、整卡无玻璃。
-// 故高度放宽到覆盖 1~6 个按钮，并要求卡内确有动作行 StackView 防误认其它容器。
+// 每增减一个按钮约 ±70pt：1 按钮 ≈203，4 按钮 ≈413，8 按钮 ≈693。
+// 0.0.22 的 240~620 只覆盖 2~6 个按钮，1 个和 8 个都认不出、整卡无玻璃。
+// 故高度放宽到 140~860 覆盖 1~10 个按钮（仍小于整屏高），并要求卡内确有
+// 动作行 StackView 防误认其它容器；扫描本身只在电源弹窗窗口内进行。
 static BOOL IsCardGeometry(UIView *v) {
     if (!IsPlainContainer(v)) return NO;
     @try {
         CGFloat w = v.bounds.size.width, h = v.bounds.size.height;
-        if (!(w >= 340.0f && w <= 400.0f && h >= 240.0f && h <= 620.0f)) return NO;
+        if (!(w >= 340.0f && w <= 400.0f && h >= 140.0f && h <= 860.0f)) return NO;
         UIStackView *sv = FindStackView(v);
         if (!sv) return NO;
         for (UIView *row in sv.subviews) {
