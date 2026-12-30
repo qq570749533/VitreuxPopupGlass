@@ -55,11 +55,21 @@ jobs:
       - name: 组装 staging 并重签
         run: |
           set -euo pipefail
-          DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' -path '*arm64e*' | head -1)
-          [ -n "$DYLIB" ] || DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' | head -1)
+          # 排除 .dSYM 内的 DWARF 同名二进制（filetype=10），只取真 dylib（filetype=6）
+          DYLIB=".theos/obj/arm64e/VitreuxPopupGlass.dylib"
+          [ -f "$DYLIB" ] || DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' -not -path '*.dSYM*' -path '*arm64e*' | head -1)
+          [ -n "$DYLIB" ] || DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' -not -path '*.dSYM*' | head -1)
           echo "DYLIB=$DYLIB"
           [ -n "$DYLIB" ]
           lipo -info "$DYLIB"
+          python3 - "$DYLIB" <<'PY'
+          import struct, sys
+          d = open(sys.argv[1], 'rb').read()
+          m, ct, cs, ft, nc, sc, fl = struct.unpack('<IiiiIII', d[:28])
+          print('filetype', ft, 'cputype', hex(ct & 0xffffffff))
+          assert ft == 6, 'not a dylib (got dsym/other)'
+          assert (ct & 0xffffffff) == 0x100000c, 'not arm64e'
+          PY
           mkdir -p build_pkg/Library/MobileSubstrate/DynamicLibraries
           if lipo -info "$DYLIB" | grep -q 'arm64e arm64\|arm64 arm64e'; then
             lipo "$DYLIB" -thin arm64e -o build_pkg/Library/MobileSubstrate/DynamicLibraries/VitreuxPopupGlass.dylib
