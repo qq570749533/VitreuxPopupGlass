@@ -1,0 +1,107 @@
+name: Build VitreuxPopupGlass
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  build:
+    name: Build (intel, 免 brew)
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Environment
+        run: |
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "THEOS_IGNORE_PARALLEL_BUILDING_NOTICE=yes" >> "$HOME/.theosrc"
+
+      - name: Checkout Theos
+        uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          path: theos
+          submodules: recursive
+
+      - name: Install iOS SDK (iPhoneOS 16.5)
+        run: |
+          set -euo pipefail
+          mkdir -p "$THEOS/sdks"
+          SDK_STAGE="$(mktemp -d)"
+          trap 'rm -rf "$SDK_STAGE"' EXIT
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$SDK_STAGE/sdks"
+          git -C "$SDK_STAGE/sdks" sparse-checkout set iPhoneOS16.5.sdk
+          cp -R "$SDK_STAGE/sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
+          ls -1 "$THEOS/sdks"
+
+      - name: 编译 (codesign 代 ldid)
+        run: |
+          set -euo pipefail
+          make -j"$(sysctl -n hw.ncpu)" FINALPACKAGE=1 TARGET_CODESIGN=codesign "TARGET_CODESIGN_FLAGS=-f -s -"
+
+      - name: 组装 staging 并重签
+        run: |
+          set -euo pipefail
+          DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' -path '*arm64e*' | head -1)
+          [ -n "$DYLIB" ] || DYLIB=$(find .theos/obj -name 'VitreuxPopupGlass.dylib' | head -1)
+          echo "DYLIB=$DYLIB"
+          [ -n "$DYLIB" ]
+          lipo -info "$DYLIB"
+          mkdir -p build_pkg/Library/MobileSubstrate/DynamicLibraries
+          if lipo -info "$DYLIB" | grep -q 'arm64e arm64\|arm64 arm64e'; then
+            lipo "$DYLIB" -thin arm64e -o build_pkg/Library/MobileSubstrate/DynamicLibraries/VitreuxPopupGlass.dylib
+          else
+            cp "$DYLIB" build_pkg/Library/MobileSubstrate/DynamicLibraries/VitreuxPopupGlass.dylib
+          fi
+          codesign -f -s - --digest-algorithm sha256 -i VitreuxPopupGlass.dylib build_pkg/Library/MobileSubstrate/DynamicLibraries/VitreuxPopupGlass.dylib
+          cp VitreuxPopupGlass.plist build_pkg/Library/MobileSubstrate/DynamicLibraries/
+          lipo -info build_pkg/Library/MobileSubstrate/DynamicLibraries/VitreuxPopupGlass.dylib
+
+      - name: 组装 RootHide deb (免 brew/dpkg)
+        run: STAGE_DIR=build_pkg sh scripts/pack-deb.sh
+
+      - name: 解包复验
+        run: |
+          set -euo pipefail
+          DEB=$(ls packages/*.deb | head -1)
+          echo "DEB=$DEB"
+          ls -la packages/
+          python3 - "$DEB" <<'PY'
+          import sys, tarfile, io
+          data=open(sys.argv[1],'rb').read()
+          assert data[:8]==b'!<arch>\n', 'bad ar magic'
+          off=8; members={}
+          while off+60<=len(data):
+              hdr=data[off:off+60]; name=hdr[:16].decode().strip(); size=int(hdr[48:58])
+              members[name]=data[off+60:off+60+size]; off+=60+size+(size%2)
+          print('members',list(members))
+          assert members['debian-binary'].strip()==b'2.0'
+          ctl=tarfile.open(fileobj=io.BytesIO(members['control.tar.xz'])).extractfile('./control').read().decode()
+          print(ctl)
+          assert 'iphoneos-arm64e' in ctl
+          names=tarfile.open(fileobj=io.BytesIO(members['data.tar.xz'])).getnames()
+          print(names)
+          assert any(n.endswith('.dylib') for n in names)
+          assert not any('var/jb' in n for n in names)
+          print('deb OK')
+          PY
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: VitreuxPopupGlass-deb
+          path: packages/*.deb
+          if-no-files-found: error
